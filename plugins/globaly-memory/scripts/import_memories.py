@@ -87,7 +87,7 @@ def claude_mem_text(kind, title, subtitle, narrative, text, facts):
 
 
 # ── Hindsight: its HTTP API, GET only ──────────────────────────────────────────────────────────
-def hindsight_get(base, path, tries=6):
+def hindsight_get(base, path, tries=10):  # ~75 s of retries: covers a Hindsight restart
     req = urllib.request.Request(base.rstrip("/") + path, headers={"Accept": "application/json"})
     key = os.environ.get("HINDSIGHT_API_KEY")
     if key:
@@ -104,35 +104,81 @@ def hindsight_get(base, path, tries=6):
     return None
 
 
-def hindsight_bank_folders():
-    """Bank -> folder label, from the Hindsight coding agent's path map (first path wins)."""
+def hindsight_bank_names():
+    """Bank -> folder names from the Hindsight coding agent's path map; the first path's label is
+    where the bank's memories go, the others (and the bank id) also select it with --project."""
     try:
         paths = json.loads((HOME / ".hindsight" / "coding-agent.json").read_text()).get("mapPathToBank", {})
     except (OSError, ValueError):
         return {}
-    folders = {}
+    names = {}
     for path, bank in paths.items():
-        folders.setdefault(bank, project_label(path) if Path(path).is_dir() else Path(path).name)
-    return folders
+        names.setdefault(bank, []).append(project_label(path) if Path(path).is_dir() else Path(path).name)
+    return names
 
 
-def read_hindsight(base, project=None, get=hindsight_get):
+# Only Hindsight's summarised memories: observations are what its consolidation builds from many
+# raw facts (deduplicated, evidence-backed, refined over time); raw world/experience facts stay out.
+HINDSIGHT_SUMMARY_TYPE = "observation"
+
+
+def hindsight_banks(base, get):
+    """(bank id, folder, names) for every bank, or None when Hindsight is not reachable."""
     try:
         get(base, "/health")
     except (urllib.error.URLError, OSError, ValueError):
         return None
-    folders = hindsight_bank_folders()
+    names = hindsight_bank_names()
+    banks = paged(lambda off: get(base, f"/v1/default/banks?limit=100&offset={off}"), "banks")
+    return [(b["bank_id"], *folder_and_names(b["bank_id"], names)) for b in banks]
+
+
+def folder_and_names(bank_id, names):
+    mapped = names.get(bank_id, [])
+    return (mapped[0] if mapped else bank_id), {n.lower() for n in mapped + [bank_id]}
+
+
+def summaries_path(bank_id):
+    bank = urllib.request.quote(bank_id, safe="")
+    return f"/v1/default/banks/{bank}/memories/list?type={HINDSIGHT_SUMMARY_TYPE}&state=valid&limit=200"
+
+
+def summary_items(folder, rows):
+    # The server filters by type; this keeps the rule if an older Hindsight ignores the filter.
+    return [
+        item(folder, m.get("mentioned_at") or m.get("date"), f"({HINDSIGHT_SUMMARY_TYPE}) {m['text']}")
+        for m in rows
+        if m.get("fact_type") == HINDSIGHT_SUMMARY_TYPE and m.get("text")
+    ]
+
+
+def read_hindsight(base, project, get=hindsight_get):
+    """Summarised memories of the one bank mapped to `project` (folder name or bank id)."""
+    banks = hindsight_banks(base, get)
+    if banks is None:
+        return None
     items = []
-    for bank in paged(lambda off: get(base, f"/v1/default/banks?limit=100&offset={off}"), "banks"):
-        bank_id = bank["bank_id"]
-        folder = folders.get(bank_id, bank_id)
-        if project and folder.lower() != project.lower():
-            continue
-        path = f"/v1/default/banks/{urllib.request.quote(bank_id, safe='')}/memories/list?state=valid&limit=200"
-        for mem in paged(lambda off: get(base, f"{path}&offset={off}"), "items"):
-            if mem.get("text"):
-                items.append(item(folder, mem.get("mentioned_at") or mem.get("date"), f"({mem.get('fact_type') or 'fact'}) {mem['text']}"))
+    for bank_id, folder, names in banks:
+        if project.lower() in names:
+            path = summaries_path(bank_id)
+            items += summary_items(folder, paged(lambda off: get(base, f"{path}&offset={off}"), "items"))
     return items
+
+
+def hindsight_overview(base, get=hindsight_get):
+    """Preview lines per bank (summarised-memory count, estimated batches); fetches one page each."""
+    banks = hindsight_banks(base, get)
+    if banks is None:
+        return None
+    room = BATCH_LIMIT - len(header("hindsight", "x" * 40))
+    lines = []
+    for bank_id, folder, _ in banks:
+        page = get(base, f"{summaries_path(bank_id)}&offset=0")
+        total, sample = page.get("total", 0), summary_items(folder, page.get("items") or [])
+        per_item = sum(len(wrap(f"[{i['date']}] {i['text']}")) + 2 for i in sample) / max(len(sample), 1)
+        est = -(-int(total * per_item) // room) if total else 0
+        lines.append(f"Hindsight / {folder} (bank {bank_id}): {total} summarised memories, about {est} batches")
+    return lines
 
 
 def paged(fetch, key):
@@ -337,7 +383,7 @@ def read_source(tool, args):
     if tool == "claude-mem":
         return read_claude_mem(args.claude_mem_db)
     if tool == "hindsight":
-        return read_hindsight(args.hindsight_url, args.project)
+        return read_hindsight(args.hindsight_url, args.project, hindsight_get)
     if tool == "claude-memory":
         return read_claude_memory(args.claude_projects, args.claude_md or ())
     return read_echomem(args.echomem_file)
@@ -350,6 +396,20 @@ def plan(args):
         sys.exit(f"Unknown source {', '.join(bad)}. Use: {', '.join(SOURCES)}.")
     batches, lines = [], []
     for tool in tools:
+        if tool == "hindsight" and not args.project:
+            # One project at a time: list the banks, send nothing from Hindsight.
+            try:
+                overview = hindsight_overview(args.hindsight_url, hindsight_get)
+            except Exception as err:
+                lines.append(f"Hindsight: could not be read ({type(err).__name__}), skipped")
+                continue
+            if overview is None:
+                lines.append("Hindsight: not found")
+                continue
+            lines += overview
+            lines.append("Hindsight: one project at a time. Nothing from Hindsight is in this plan; "
+                         "rerun with --project <folder or bank> to import one.")
+            continue
         try:
             items = read_source(tool, args)
         except Exception as err:  # one broken source must not stop the others
@@ -360,7 +420,8 @@ def plan(args):
             continue
         groups = {}
         for it in items:
-            if not args.project or it["folder"].lower() == args.project.lower():
+            # Hindsight already picked the bank, which --project may name by bank id or any mapped folder.
+            if not args.project or tool == "hindsight" or it["folder"].lower() == args.project.lower():
                 groups.setdefault(it["folder"], []).append(it)
         if not groups:
             lines.append(f"{SOURCE_NAMES[tool]}: nothing to import")
@@ -394,7 +455,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     pl = sub.add_parser("plan", help="read, batch and preview (sends nothing)")
     pl.add_argument("--source", help=f"comma-separated: {', '.join(SOURCES)} (default: all)")
-    pl.add_argument("--project", help="only this project folder name")
+    pl.add_argument("--project", help="only this project folder name (Hindsight: required, a folder or bank id)")
     pl.add_argument("--claude-md", action="append", metavar="PATH",
                     help="also import this project's CLAUDE.md (a folder or the file; repeatable). Off by default")
     pl.add_argument("--echomem-file", help="JSON the command saved from EchoMem's MCP tool")

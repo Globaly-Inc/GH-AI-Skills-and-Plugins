@@ -57,8 +57,11 @@ Type `/globaly-memory:import` in Claude Code to bring in memories you already ke
 tools on this computer. It reads four tools, read-only, and never changes or deletes anything in them:
 
 - **claude-mem**: the observations in its database, `~/.claude-mem/claude-mem.db`.
-- **Hindsight**: every memory bank of a running Hindsight, through its API at `HINDSIGHT_API_URL`
-  or `HINDSIGHT_URL` (default `http://localhost:8888`). Each bank goes to the project folder it is
+- **Hindsight**: only its summarised memories (observations, which Hindsight consolidates from many
+  raw facts; the raw facts stay out), one project at a time, through its API at `HINDSIGHT_API_URL`
+  or `HINDSIGHT_URL` (default `http://localhost:8888`). Without `--project`, the preview lists each
+  bank with its summarised-memory count and estimated batches and sends nothing from Hindsight; rerun
+  with `--project <folder or bank>` to import that bank. A bank goes to the project folder it is
   mapped to in Hindsight's coding agent settings, or to a folder named like the bank.
 - **Claude memory files**: `~/.claude/projects/<project>/memory/*.md` (including `MEMORY.md`). A
   project's `CLAUDE.md` holds instructions for agents, so it is imported only when you name its

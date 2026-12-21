@@ -11,7 +11,10 @@ Memory learner, which masks secrets, merges duplicates, replaces outdated memori
 brand mapped to the project folder in Memory › Connect (unmapped folders save to the company).
 
 Arguments from the person: `$ARGUMENTS` (optional `--source`, `--project` and `--claude-md`, passed
-to the script as they are). A project's `CLAUDE.md` is imported only when the person names its folder
+to the script as they are). Hindsight is imported one project at a time, and only its summarised
+memories (observations): without `--project`, the preview lists each Hindsight bank with its count and
+estimated batches and sends nothing from Hindsight; to import one, rerun with `--project <folder or
+bank>` (with `--source hindsight` to leave the other tools out). A project's `CLAUDE.md` is imported only when the person names its folder
 with `--claude-md`; never add that flag yourself.
 
 Never read, change or delete the other tools' files yourself; the script reads them read-only.
@@ -40,7 +43,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/import_memories.py" plan $ARGUMENTS [--ec
 ```
 
 Show the person the preview lines as they are (per source and project folder: memories and
-batches; sources not found; the total and the AI credit note). The last two lines give
+batches; sources not found; for Hindsight without `--project`, its banks and the rerun hint; the
+total and the AI credit note). The last two lines give
 `PLAN_FILE=` and `BATCHES=`; keep them, do not show the file's contents.
 
 If `BATCHES=0`, say there is nothing to import, delete the plan file (and the EchoMem file) and stop.

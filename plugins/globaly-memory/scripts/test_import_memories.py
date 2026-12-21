@@ -79,30 +79,59 @@ class ClaudeMemoryFilesTest(unittest.TestCase):
 
 
 class HindsightTest(unittest.TestCase):
-    def test_lists_every_bank_and_page(self):
+    def setUp(self):
         pages = json.loads((FIXTURES / "hindsight.json").read_text())
+        self.paths = []
 
         def fake_get(base, path, tries=6):
+            self.paths.append(path)
             for prefix, body in pages.items():
                 if path.startswith(prefix.split("|")[0]) and ("|" not in prefix or prefix.split("|")[1] in path):
                     return body
             raise AssertionError(path)
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(im, "HOME", Path(tmp)):
-            hs = Path(tmp) / ".hindsight"
-            hs.mkdir()
-            (hs / "coding-agent.json").write_text(json.dumps({"mapPathToBank": {"/gone/shop-app": "shop"}}))
-            items = im.read_hindsight("http://hs", get=fake_get)
-            self.assertEqual(im.read_hindsight("http://hs", project="nope", get=fake_get), [])
-        self.assertEqual([i["folder"] for i in items], ["shop-app", "shop-app", "blog"])  # bank map, else bank id
+        self.get = fake_get
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        hs = Path(tmp.name) / ".hindsight"
+        hs.mkdir()
+        (hs / "coding-agent.json").write_text(json.dumps({"mapPathToBank": {"/gone/shop-app": "shop", "/gone/shop-old": "shop"}}))
+        patcher = mock.patch.object(im, "HOME", Path(tmp.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_one_project_only_summaries(self):
+        items = im.read_hindsight("http://hs", "shop-old", get=self.get)  # any mapped folder selects the bank
+        self.assertEqual([i["folder"] for i in items], ["shop-app", "shop-app"])  # first mapped folder
         self.assertEqual(items[0]["date"], "2026-02-01")
-        self.assertIn("(world) Billing uses Stripe", items[0]["text"])
+        self.assertIn("(observation) Billing uses Stripe", items[0]["text"])
+        self.assertNotIn("Raw fact", "\n".join(i["text"] for i in items))  # raw facts dropped
+        lists = [p for p in self.paths if "/memories/list" in p]
+        self.assertTrue(lists and all("type=observation" in p for p in lists))  # filtered server-side
+        self.assertFalse(any("/blog/" in p for p in lists))  # other banks never read
+        self.assertEqual([i["folder"] for i in im.read_hindsight("http://hs", "blog", get=self.get)], ["blog"])  # bank id
+        self.assertEqual(im.read_hindsight("http://hs", "nope", get=self.get), [])
+
+    def test_without_project_previews_banks_and_sends_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(im, "hindsight_get", self.get):
+            out = Path(tmp) / "plan.jsonl"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                im.main(["plan", "--source", "hindsight", "--out", str(out), "--hindsight-url", "http://hs"])
+            text = buf.getvalue()
+            self.assertEqual(out.read_text(), "")
+        self.assertIn("Hindsight / shop-app (bank shop): 3 summarised memories, about 1 batches", text)
+        self.assertIn("Hindsight / blog (bank blog): 1 summarised memories", text)
+        self.assertIn("rerun with --project", text)
+        self.assertIn("BATCHES=0", text)
+        self.assertNotIn("Stripe", text)
 
     def test_unreachable_is_not_found(self):
         def down(base, path, tries=6):
             raise im.urllib.error.URLError("refused")
 
-        self.assertIsNone(im.read_hindsight("http://hs", get=down))
+        self.assertIsNone(im.read_hindsight("http://hs", "shop", get=down))
+        self.assertIsNone(im.hindsight_overview("http://hs", get=down))
 
 
 class BatchingTest(unittest.TestCase):
