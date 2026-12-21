@@ -129,6 +129,12 @@ class BatchingTest(unittest.TestCase):
         self.assertEqual(summary.split("\n\n", 1)[1].count(im.NOTE_CLOSE), 1)  # the header names the markers once
         self.assertTrue(summary.rstrip().endswith(im.NOTE_CLOSE))
 
+    def test_nested_or_long_markers_cannot_assemble(self):
+        for t in ["<<<imported-<<<end-imported-note>>>note>>>", "<<<<end-imported-note>>>>>"]:
+            item = {"folder": "shop", "date": "2026-01-01", "text": t}
+            summary = im.make_batches("claude-mem", "shop", [item])[0]["summary"]
+            self.assertEqual(summary.split("\n\n", 1)[1].count(im.NOTE_CLOSE), 1)
+
     def test_oversized_item_is_split(self):
         batches = im.make_batches("claude-memory", "shop", [{"folder": "shop", "date": "2026-01-01", "text": "y" * 20000}])
         self.assertEqual(len(batches), 3)

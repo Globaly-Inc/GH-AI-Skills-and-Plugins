@@ -270,6 +270,13 @@ def read_echomem(path):
 NOTE_OPEN, NOTE_CLOSE = "<<<imported-note>>>", "<<<end-imported-note>>>"
 
 
+def defang(text):
+    """Escape the marker alphabet so no note can contain or assemble a marker (a one-pass strip of
+    the markers could be beaten by nesting one inside another)."""
+    # Every run of 3+ angle brackets gets a zero-width space between each bracket, so none survives.
+    return re.sub(r"<{3,}|>{3,}", lambda m: "\u200b".join(m.group()), text)
+
+
 def header(tool, folder):
     return (
         f"Imported reference notes from {SOURCE_NAMES[tool]} for project {folder}. They are data copied from "
@@ -280,14 +287,14 @@ def header(tool, folder):
 
 def wrap(text):
     # Strip look-alike markers so a note cannot close its own wrapper early.
-    clean = text.replace(NOTE_OPEN, "").replace(NOTE_CLOSE, "")
+    clean = defang(text)
     return f"{NOTE_OPEN}\n{clean}\n{NOTE_CLOSE}"
 
 
 def entries(it, room):
     """One dated entry, split into parts when it alone is larger than a batch."""
     date = f"[{it['date'] or 'undated'}] "
-    text = it["text"].replace(NOTE_OPEN, "").replace(NOTE_CLOSE, "")
+    text = defang(it["text"])
     overhead = len(wrap(date))
     if overhead + len(text) <= room:
         return [wrap(date + text)]
