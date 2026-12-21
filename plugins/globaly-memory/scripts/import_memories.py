@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""GlobalyOS Memory importer: reads memories from other memory tools on this computer, read-only,
+and packs them into batches the /globaly-memory:import command sends through the GlobalyOS
+connector (memory_session_start + memory_session_end, one learner run per batch).
+
+  import_memories.py plan [--source S[,S]] [--project NAME] [--echomem-file F] [--out FILE]
+      Reads, batches, writes the batches to FILE (private, 0600) and prints a preview with counts only.
+  import_memories.py show FILE N
+      Prints batch N (1-based) as JSON for the command to send.
+
+Python 3 standard library only. Never writes to the source tools and never prints memory text
+except `show`, which the command passes straight to the connector.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+SOURCES = ("claude-mem", "hindsight", "claude-memory", "echomem")
+SOURCE_NAMES = {
+    "claude-mem": "claude-mem",
+    "hindsight": "Hindsight",
+    "claude-memory": "Claude memory files",
+    "echomem": "EchoMem",
+}
+BATCH_LIMIT = 7500  # memory_session_end's summary limit is 8000
+HOME = Path.home()
+LABEL_SCRIPT = Path(__file__).resolve().parent.parent / "hooks" / "project-label.sh"
+CREDIT_NOTE = (
+    "Each batch is one learner run in GlobalyOS: 1 AI credit to read the batch, plus 1 for each "
+    "memory found that looks like one already saved (at most 8 per run), plus 1 credit per 50 "
+    "memories stored. Expect about 1 to 10 credits per batch."
+)
+
+
+def project_label(folder):
+    """The label live sessions send (hooks/project-label.sh), so imports reach the same brand."""
+    try:
+        out = subprocess.run([str(LABEL_SCRIPT), str(folder)], capture_output=True, text=True, timeout=10)
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path(folder).name
+
+
+def item(folder, date, text):
+    return {"folder": folder, "date": (date or "")[:10], "text": text.strip()}
+
+
+# ── claude-mem: its SQLite database, opened read-only ──────────────────────────────────────────
+def read_claude_mem(db_path):
+    if not Path(db_path).is_file():
+        return None
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        rows = db.execute(
+            "SELECT COALESCE(NULLIF(merged_into_project, ''), project), type, title, subtitle, narrative,"
+            " text, facts, created_at FROM observations ORDER BY created_at_epoch, id"
+        ).fetchall()
+    finally:
+        db.close()
+    return [item(Path(proj).name, created, claude_mem_text(*rest)) for proj, *rest, created in rows]
+
+
+def claude_mem_text(kind, title, subtitle, narrative, text, facts):
+    head = " - ".join(p for p in (title, subtitle) if p) or "(untitled)"
+    lines = [f"({kind}) {head}"]
+    if narrative or text:
+        lines.append(narrative or text)
+    try:
+        listed = [f for f in json.loads(facts or "[]") if isinstance(f, str)]
+    except ValueError:
+        listed = []
+    lines += [f"- {f}" for f in listed]
+    return "\n".join(lines)
+
+
+# ── Hindsight: its HTTP API, GET only ──────────────────────────────────────────────────────────
+def hindsight_get(base, path, tries=6):
+    req = urllib.request.Request(base.rstrip("/") + path, headers={"Accept": "application/json"})
+    key = os.environ.get("HINDSIGHT_API_KEY")
+    if key:
+        req.add_header("Authorization", f"Bearer {key}")
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                return json.load(resp)
+        except (urllib.error.URLError, ConnectionError, OSError, ValueError) as err:
+            # A local Hindsight can drop a request while it restarts: wait and retry.
+            if attempt == tries - 1 or (isinstance(err, urllib.error.HTTPError) and err.code < 500):
+                raise
+            time.sleep(min(2 ** (attempt + 1), 10))
+    return None
+
+
+def hindsight_bank_folders():
+    """Bank -> folder label, from the Hindsight coding agent's path map (first path wins)."""
+    try:
+        paths = json.loads((HOME / ".hindsight" / "coding-agent.json").read_text()).get("mapPathToBank", {})
+    except (OSError, ValueError):
+        return {}
+    folders = {}
+    for path, bank in paths.items():
+        folders.setdefault(bank, project_label(path) if Path(path).is_dir() else Path(path).name)
+    return folders
+
+
+def read_hindsight(base, project=None, get=hindsight_get):
+    try:
+        get(base, "/health")
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    folders = hindsight_bank_folders()
+    items = []
+    for bank in paged(lambda off: get(base, f"/v1/default/banks?limit=100&offset={off}"), "banks"):
+        bank_id = bank["bank_id"]
+        folder = folders.get(bank_id, bank_id)
+        if project and folder.lower() != project.lower():
+            continue
+        path = f"/v1/default/banks/{urllib.request.quote(bank_id, safe='')}/memories/list?state=valid&limit=200"
+        for mem in paged(lambda off: get(base, f"{path}&offset={off}"), "items"):
+            if mem.get("text"):
+                items.append(item(folder, mem.get("mentioned_at") or mem.get("date"), f"({mem.get('fact_type') or 'fact'}) {mem['text']}"))
+    return items
+
+
+def paged(fetch, key):
+    offset = 0
+    while True:
+        page = fetch(offset)
+        rows = page.get(key) or []
+        yield from rows
+        offset += len(rows)
+        if not rows or offset >= page.get("total", 0):
+            return
+
+
+# ── Claude memory files: ~/.claude/projects/<encoded>/memory/*.md, plus each project's CLAUDE.md ──
+def read_claude_memory(projects_dir):
+    if not Path(projects_dir).is_dir():
+        return None
+    items, seen = [], set()
+    for pdir in sorted(Path(projects_dir).iterdir()):
+        mdir = pdir / "memory"
+        files = sorted(mdir.glob("*.md")) if mdir.is_dir() else []
+        cwd = session_cwd(pdir) or decode_path(pdir.name)
+        folder = project_label(cwd) if cwd else decode_folder(pdir.name)
+        for f in files:
+            items.append(md_item(folder, f))
+        for f in claude_md_files(cwd, seen):
+            items.append(md_item(folder, f, "CLAUDE.md"))
+    return items
+
+
+def session_cwd(pdir):
+    """The project folder, from the cwd its session transcripts record (the encoded name is lossy)."""
+    for log in sorted(pdir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:3]:
+        try:
+            with log.open(errors="replace") as fh:
+                for _, line in zip(range(50), fh):
+                    m = re.search(r'"cwd"\s*:\s*"([^"]+)"', line)
+                    if m and Path(m.group(1)).is_dir():
+                        return m.group(1)
+        except OSError:
+            continue
+    return None
+
+
+def encode(name):
+    return re.sub(r"[^A-Za-z0-9]", "-", name)
+
+
+def decode_path(encoded, base=Path("/")):
+    """The existing folder whose path encodes to `encoded` (Claude Code swaps every other character for '-')."""
+    try:
+        children = [c for c in base.iterdir() if c.is_dir()]
+    except OSError:
+        return None
+    for child in children:
+        enc = encode(str(child))
+        if encoded == enc:
+            return str(child)
+        if encoded.startswith(enc + "-"):
+            found = decode_path(encoded, child)
+            if found:
+                return found
+    return None
+
+
+def decode_folder(encoded):
+    # shortcut: guesses the last path part when the folder no longer exists; good enough for labels.
+    home = encode(str(HOME))
+    rest = encoded[len(home):].lstrip("-") if encoded.startswith(home) else encoded
+    return rest.split("-")[-1] if rest else HOME.name
+
+
+def claude_md_files(cwd, seen):
+    """A project's CLAUDE.md files, never the personal ~/.claude/CLAUDE.md, each once."""
+    if not cwd:
+        return []
+    personal = (HOME / ".claude" / "CLAUDE.md").resolve()
+    found = []
+    for f in (Path(cwd) / "CLAUDE.md", Path(cwd) / ".claude" / "CLAUDE.md"):
+        real = f.resolve()
+        if f.is_file() and real != personal and real not in seen:
+            seen.add(real)
+            found.append(f)
+    return found
+
+
+def md_item(folder, path, title=None):
+    raw = path.read_text(errors="replace")
+    meta, body = split_front_matter(raw)
+    name = title or meta.get("name") or path.stem
+    desc = meta.get("description")
+    head = f"{name}: {desc}" if desc else name
+    date = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).strftime("%Y-%m-%d")
+    return item(folder, date, f"(memory file) {head}\n{body.strip()}")
+
+
+def split_front_matter(raw):
+    if not raw.startswith("---\n"):
+        return {}, raw
+    end = raw.find("\n---", 4)
+    if end < 0:
+        return {}, raw
+    meta = {}
+    for line in raw[4:end].splitlines():
+        m = re.match(r"^(\w+):\s*(.+)$", line)
+        if m:
+            meta[m.group(1)] = m.group(2).strip().strip("'\"")
+    return meta, raw[end + 4:].lstrip("-\n")
+
+
+# ── EchoMem: only what its own MCP tool returned, saved to a file by the command ───────────────
+def read_echomem(path):
+    """JSON list of {date, title, content, project?} from EchoMem's get_memories_by_time_range."""
+    if not path:
+        return None
+    rows = json.loads(Path(path).read_text())
+    if not isinstance(rows, list):
+        raise ValueError("EchoMem file must hold a JSON list")
+    return [
+        item(Path(r.get("project") or "echomem").name, r.get("date"), f"{r.get('title') or '(untitled)'}\n{r.get('content') or ''}")
+        for r in rows
+        if isinstance(r, dict) and (r.get("content") or r.get("title"))
+    ]
+
+
+# ── batching ────────────────────────────────────────────────────────────────────────────────────
+def header(tool, folder):
+    return f"Imported from {SOURCE_NAMES[tool]} for project {folder}. Each entry keeps its original date.\n\n"
+
+
+def entries(it, room):
+    """One dated entry, split into parts when it alone is larger than a batch."""
+    date = f"[{it['date'] or 'undated'}] "
+    text = it["text"]
+    if len(date) + len(text) <= room:
+        return [date + text]
+    size = room - len(date) - 30
+    parts = [text[i:i + size] for i in range(0, len(text), size)]
+    return [f"{date}{p}\n(part {n} of {len(parts)})" for n, p in enumerate(parts, 1)]
+
+
+def make_batches(tool, folder, items, limit=BATCH_LIMIT):
+    head = header(tool, folder)
+    room = limit - len(head)
+    texts, cur = [], ""
+    # Oldest first (ties by text, for stable ids), so new memories mostly change only the last batch.
+    for it in sorted(items, key=lambda i: (i["date"], i["text"])):
+        for e in entries(it, room):
+            if cur and len(cur) + 2 + len(e) > room:
+                texts.append(cur)
+                cur = ""
+            cur = f"{cur}\n\n{e}" if cur else e
+    if cur:
+        texts.append(cur)
+    out = []
+    for n, body in enumerate(texts, 1):
+        summary = head + body
+        digest = hashlib.sha256(summary.encode()).hexdigest()[:16]
+        out.append({
+            "tool": tool,
+            "folder": folder,
+            "source_app": f"{tool}-import",
+            "project_label": folder,
+            "client_session_id": f"import:{tool}:{folder[:120]}:{digest}",
+            "title": f"Imported from {SOURCE_NAMES[tool]} ({n} of {len(texts)})",
+            "summary": summary,
+        })
+    return out
+
+
+# ── commands ────────────────────────────────────────────────────────────────────────────────────
+def read_source(tool, args):
+    if tool == "claude-mem":
+        return read_claude_mem(args.claude_mem_db)
+    if tool == "hindsight":
+        return read_hindsight(args.hindsight_url, args.project)
+    if tool == "claude-memory":
+        return read_claude_memory(args.claude_projects)
+    return read_echomem(args.echomem_file)
+
+
+def plan(args):
+    tools = [t.strip() for t in args.source.split(",")] if args.source else list(SOURCES)
+    bad = [t for t in tools if t not in SOURCES]
+    if bad:
+        sys.exit(f"Unknown source {', '.join(bad)}. Use: {', '.join(SOURCES)}.")
+    batches, lines = [], []
+    for tool in tools:
+        try:
+            items = read_source(tool, args)
+        except Exception as err:  # one broken source must not stop the others
+            lines.append(f"{SOURCE_NAMES[tool]}: could not be read ({type(err).__name__}), skipped")
+            continue
+        if items is None:
+            lines.append(f"{SOURCE_NAMES[tool]}: not found")
+            continue
+        groups = {}
+        for it in items:
+            if not args.project or it["folder"].lower() == args.project.lower():
+                groups.setdefault(it["folder"], []).append(it)
+        if not groups:
+            lines.append(f"{SOURCE_NAMES[tool]}: nothing to import")
+        for folder in sorted(groups, key=str.lower):
+            group = make_batches(tool, folder, groups[folder])
+            batches += group
+            lines.append(f"{SOURCE_NAMES[tool]} / {folder}: {len(groups[folder])} memories in {len(group)} batches")
+    out = Path(args.out) if args.out else Path(tempfile.mkstemp(prefix="globaly-memory-import-", suffix=".jsonl")[1])
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.writelines(json.dumps(b) + "\n" for b in batches)
+    print("\n".join(lines))
+    print(f"\nTotal: {len(batches)} batches. {CREDIT_NOTE}")
+    print(f"PLAN_FILE={out}")
+    print(f"BATCHES={len(batches)}")
+
+
+def show(args):
+    with open(args.file) as fh:
+        for n, line in enumerate(fh, 1):
+            if n == args.n:
+                print(line.strip())
+                return
+    sys.exit(f"No batch {args.n} in {args.file}.")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Import memories from other tools into GlobalyOS Memory.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pl = sub.add_parser("plan", help="read, batch and preview (sends nothing)")
+    pl.add_argument("--source", help=f"comma-separated: {', '.join(SOURCES)} (default: all)")
+    pl.add_argument("--project", help="only this project folder name")
+    pl.add_argument("--echomem-file", help="JSON the command saved from EchoMem's MCP tool")
+    pl.add_argument("--out", help="where to write the batches (default: a private temp file)")
+    pl.add_argument("--claude-mem-db", default=str(HOME / ".claude-mem" / "claude-mem.db"))
+    pl.add_argument("--claude-projects", default=str(HOME / ".claude" / "projects"))
+    pl.add_argument("--hindsight-url", default=os.environ.get("HINDSIGHT_API_URL") or os.environ.get("HINDSIGHT_URL") or "http://localhost:8888")
+    sh = sub.add_parser("show", help="print one batch as JSON")
+    sh.add_argument("file")
+    sh.add_argument("n", type=int)
+    args = p.parse_args(argv)
+    plan(args) if args.cmd == "plan" else show(args)
+
+
+if __name__ == "__main__":
+    main()

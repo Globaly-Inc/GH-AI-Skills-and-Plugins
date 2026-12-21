@@ -1,0 +1,7 @@
+{
+  "/health": {"status": "healthy"},
+  "/v1/default/banks?": {"banks": [{"bank_id": "shop"}, {"bank_id": "blog"}], "total": 2, "limit": 100, "offset": 0},
+  "/v1/default/banks/shop/memories/list|offset=0": {"items": [{"id": "a", "text": "Billing uses Stripe", "fact_type": "world", "mentioned_at": "2026-02-01T09:00:00Z"}], "total": 2, "limit": 200, "offset": 0},
+  "/v1/default/banks/shop/memories/list|offset=1": {"items": [{"id": "b", "text": "Deploys run on Fridays", "fact_type": "experience", "date": "2026-02-03T09:00:00Z"}], "total": 2, "limit": 200, "offset": 1},
+  "/v1/default/banks/blog/memories/list|offset=0": {"items": [{"id": "c", "text": "Posts are in MDX", "fact_type": "observation", "date": ""}], "total": 1, "limit": 200, "offset": 0}
+}
