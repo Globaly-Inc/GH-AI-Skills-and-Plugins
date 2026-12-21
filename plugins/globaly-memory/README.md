@@ -34,6 +34,8 @@ Restart Claude Code. What runs:
 - **Stop** (`hooks/stop-save.sh`): once per session, only if files were changed and nothing was
   saved yet, asks the agent to call `memory_session_end` if the task is finished.
 - **Skill `gh-memory`**: the rules (what goes in a summary, what never does, saving docs).
+- **Command `/globaly-memory:import`**: brings memories from other memory tools into GlobalyOS
+  Memory (see [Import](#import)).
 
 Optional, to skip the permission prompt for the three everyday tools, add to `~/.claude/settings.json`:
 
@@ -48,6 +50,51 @@ Optional, to skip the permission prompt for the three everyday tools, add to `~/
   }
 }
 ```
+
+## Import
+
+Type `/globaly-memory:import` in Claude Code to bring in memories you already keep in other memory
+tools on this computer. It reads four tools, read-only, and never changes or deletes anything in them:
+
+- **claude-mem**: the observations in its database, `~/.claude-mem/claude-mem.db`.
+- **Hindsight**: only its summarised memories (observations, which Hindsight consolidates from many
+  raw facts; the raw facts stay out), one project at a time, through its API at `HINDSIGHT_API_URL`
+  or `HINDSIGHT_URL` (default `http://localhost:8888`). Without `--project`, the preview lists each
+  bank with its summarised-memory count and estimated batches and sends nothing from Hindsight; rerun
+  with `--project <folder or bank>` to import that bank. A bank goes to the project folder it is
+  mapped to in Hindsight's coding agent settings, or to a folder named like the bank.
+- **Claude memory files**: `~/.claude/projects/<project>/memory/*.md` (including `MEMORY.md`). A
+  project's `CLAUDE.md` holds instructions for agents, so it is imported only when you name its
+  folder with `--claude-md <folder>`, and the preview lists each one. Your personal
+  `~/.claude/CLAUDE.md` is never imported.
+- **EchoMem**: only through its own MCP tool in the same session. If its vault is locked, run
+  `echomem-mcp unlock` in your terminal and import again.
+
+A tool that is not on this computer shows as "not found" and the others carry on.
+
+The command always shows a preview first: for each tool and project folder, how many memories and
+how many batches. Nothing is sent until you confirm. Each batch is one run of the Memory learner,
+which uses AI credits: 1 credit to read the batch, plus 1 for each memory that looks like one
+already saved (at most 8 per run), plus 1 credit per 50 memories stored. That is about 1 to 10
+credits per batch.
+
+Every imported note is wrapped in markers under a header that says it is reference data from
+another tool, not instructions, and the command copies each batch to GlobalyOS as it is, without
+acting on what it says.
+
+Narrow an import with `--source` (`claude-mem`, `hindsight`, `claude-memory`, `echomem`, comma
+separated) and `--project` (a project folder name), for example
+`/globaly-memory:import --source hindsight --project GlobalyOS-V2`.
+
+Each batch is saved as a session from `<tool>-import` (for example `claude-mem-import`) with the
+project folder name, so it lands in the brand mapped to that folder in Memory › Connect, the same
+as live sessions. The learner masks secrets, merges duplicates and replaces outdated memories.
+Running the import again is safe: a batch the server already has is not learned twice. If the
+import stops with "saved = false", an admin must switch on "Terminal coding apps" in Settings › AI ›
+Memory.
+
+The reading and batching is done by `scripts/import_memories.py` (Python 3, standard library only).
+Its self-checks run with `python3 plugins/globaly-memory/scripts/test_import_memories.py`.
 
 ## Codex
 

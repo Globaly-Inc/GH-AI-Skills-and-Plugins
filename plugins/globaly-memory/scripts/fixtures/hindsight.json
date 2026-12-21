@@ -1,0 +1,7 @@
+{
+  "/health": {"status": "healthy"},
+  "/v1/default/banks?": {"banks": [{"bank_id": "shop"}, {"bank_id": "blog"}], "total": 2, "limit": 100, "offset": 0},
+  "/v1/default/banks/shop/memories/list|offset=0": {"items": [{"id": "a", "text": "Billing uses Stripe", "fact_type": "observation", "mentioned_at": "2026-02-01T09:00:00Z"}, {"id": "r", "text": "Raw fact: user typed npm test", "fact_type": "world", "date": "2026-02-02T09:00:00Z"}], "total": 3, "limit": 200, "offset": 0},
+  "/v1/default/banks/shop/memories/list|offset=2": {"items": [{"id": "b", "text": "Deploys run on Fridays", "fact_type": "observation", "date": "2026-02-03T09:00:00Z"}], "total": 3, "limit": 200, "offset": 2},
+  "/v1/default/banks/blog/memories/list|offset=0": {"items": [{"id": "c", "text": "Posts are in MDX", "fact_type": "observation", "date": ""}], "total": 1, "limit": 200, "offset": 0}
+}

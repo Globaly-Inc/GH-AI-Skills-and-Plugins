@@ -11,11 +11,7 @@ input=$(cat)
 sid=$(printf '%s' "$input" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
 [ -n "$sid" ] || sid="claude-$(date +%Y%m%d%H%M%S)-$$"
 
-dir=${CLAUDE_PROJECT_DIR:-$PWD}
-# The main checkout's folder name, so a worktree maps to the same brand as its repo
-# (Memory › Connect maps folder names to brands).
-common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-if [ -n "$common" ]; then label=$(basename "$(dirname "$common")"); else label=$(basename "$dir"); fi
+label=$("$(dirname "$0")/project-label.sh" "${CLAUDE_PROJECT_DIR:-$PWD}")
 
 cat <<EOF
 [GlobalyOS Memory] client_session_id=$sid project_label=$label source_app=claude_code
