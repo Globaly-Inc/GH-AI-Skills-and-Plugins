@@ -14,7 +14,7 @@
       "name": "globaly-skills",
       "source": "./",
       "description": "All Globaly company skills in one plugin — brainstorming, product deep-research, PRD generation, architecture docs, implementation planning, parallel subagent dispatch, the Globaly design system, full-dev implementation, and the code-review merge gate. Auto-syncs on each session.",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "author": {
         "name": "Globaly Inc",
         "email": "amit@globalyhub.com"
@@ -39,6 +39,31 @@
         "workflow"
       ],
       "strict": false
+    },
+    {
+      "name": "globaly-memory",
+      "source": "./plugins/globaly-memory",
+      "description": "GlobalyOS Memory add-on: recalls what your team already knows before each task and saves a short summary of each coding session (never the transcript) through the GlobalyOS connector. Holds no key.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Globaly Inc",
+        "email": "amit@globalyhub.com"
+      },
+      "homepage": "https://github.com/Globaly-Inc/GH-AI-Skills-and-Plugins/tree/main/plugins/globaly-memory",
+      "repository": "https://github.com/Globaly-Inc/GH-AI-Skills-and-Plugins",
+      "license": "UNLICENSED",
+      "category": "workflow",
+      "keywords": [
+        "globaly",
+        "globalyos",
+        "memory",
+        "internal"
+      ],
+      "tags": [
+        "globaly",
+        "internal",
+        "memory"
+      ]
     }
   ]
 }
