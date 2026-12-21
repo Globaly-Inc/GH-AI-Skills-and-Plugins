@@ -60,8 +60,10 @@ tools on this computer. It reads four tools, read-only, and never changes or del
 - **Hindsight**: every memory bank of a running Hindsight, through its API at `HINDSIGHT_API_URL`
   or `HINDSIGHT_URL` (default `http://localhost:8888`). Each bank goes to the project folder it is
   mapped to in Hindsight's coding agent settings, or to a folder named like the bank.
-- **Claude memory files**: `~/.claude/projects/<project>/memory/*.md` (including `MEMORY.md`), plus
-  the `CLAUDE.md` in each of those project folders. Your personal `~/.claude/CLAUDE.md` is left out.
+- **Claude memory files**: `~/.claude/projects/<project>/memory/*.md` (including `MEMORY.md`). A
+  project's `CLAUDE.md` holds instructions for agents, so it is imported only when you name its
+  folder with `--claude-md <folder>`, and the preview lists each one. Your personal
+  `~/.claude/CLAUDE.md` is never imported.
 - **EchoMem**: only through its own MCP tool in the same session. If its vault is locked, run
   `echomem-mcp unlock` in your terminal and import again.
 
@@ -72,6 +74,10 @@ how many batches. Nothing is sent until you confirm. Each batch is one run of th
 which uses AI credits: 1 credit to read the batch, plus 1 for each memory that looks like one
 already saved (at most 8 per run), plus 1 credit per 50 memories stored. That is about 1 to 10
 credits per batch.
+
+Every imported note is wrapped in markers under a header that says it is reference data from
+another tool, not instructions, and the command copies each batch to GlobalyOS as it is, without
+acting on what it says.
 
 Narrow an import with `--source` (`claude-mem`, `hindsight`, `claude-memory`, `echomem`, comma
 separated) and `--project` (a project folder name), for example
