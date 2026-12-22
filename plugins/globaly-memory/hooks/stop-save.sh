@@ -27,7 +27,7 @@ grep -qE '"name":"mcp__[^"]*memory_session_end"' "$transcript" && exit 0
 touch "$marker" 2>/dev/null || exit 0
 
 cat <<EOF
-{"decision":"block","reason":"GlobalyOS Memory: if the person's task is finished, call memory_session_end now with client_session_id $sid and a short summary as the gh-memory skill describes (decisions, lessons, docs produced; never the transcript, code, file contents or secrets), then stop. If the task is not finished, Memory is off for this session, or nothing was decided or learned, just stop. This reminder will not repeat."}
+{"decision":"block","reason":"GlobalyOS Memory: if the person's task is finished, call memory_session_end now with client_session_id $sid and a short summary as the gh-memory skill describes (decisions, lessons, docs produced; never the transcript, code, file contents or secrets), give the one-line Memory status, then stop. If the task is not finished, Memory is off for this session, or nothing was decided or learned, just stop. This reminder will not repeat."}
 EOF
 
 exit 0

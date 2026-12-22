@@ -44,7 +44,7 @@
       "name": "globaly-memory",
       "source": "./plugins/globaly-memory",
       "description": "GlobalyOS Memory add-on: recalls what your team already knows before each task and saves a short summary of each coding session (never the transcript) through the GlobalyOS connector. Holds no key.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "Globaly Inc",
         "email": "amit@globalyhub.com"

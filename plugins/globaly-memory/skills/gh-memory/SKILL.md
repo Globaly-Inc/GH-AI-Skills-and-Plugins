@@ -17,12 +17,24 @@ key. The session-start hook gives you `client_session_id`, `project_label` and `
 
 ## When Memory is off
 
-Skip every step below for the rest of the session, and mention it to the user once at most, if:
+Skip every step below for the rest of the session, and say so once in the status line below, if:
 - the memory tools are not available (connector not added, not signed in, or no Memory access), or
 - `memory_session_start` or `memory_session_end` returns `saved = false` (the company has switched
   session capture off), or any memory tool is refused.
 
 Never let Memory block or slow the person's actual task.
+
+## Status line (always)
+
+The person can't see tool results, so tell them where Memory stands in one plain line of your reply,
+at the moments below and never otherwise:
+- After `memory_session_start`: `Memory: on, saving to <brand name>` (`session.brand.name`, or "the
+  whole company" when the brand is null).
+- After `memory_session_end`: `Memory: session saved to <brand>; memories are learned in the
+  background and show in Memory › Timeline`. Saving again later in the session says `updated`.
+- When Memory is off, once: `Memory: off for this session, <reason>`. Reasons: the memory tools are
+  missing (`run /mcp, pick globalyos and sign in again to grant Memory`), `saved = false` (`your
+  company has switched session capture off`), or the tool's refusal message.
 
 ## 1. Start (once per session)
 
