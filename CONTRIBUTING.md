@@ -33,10 +33,6 @@ Edit **both** manifests and raise the version (semver):
 
 The two **must agree**. `claude plugin tag` validates this and can cut a release tag.
 
-The optional Memory add-on is its own plugin, `globaly-memory`, in `plugins/globaly-memory/`. A
-change there bumps `plugins/globaly-memory/.claude-plugin/plugin.json` and the `globaly-memory`
-entry in `marketplace.json` instead.
-
 | Change | Bump |
 |--------|------|
 | New skill / new capability | minor (`0.1.0` → `0.2.0`) |
