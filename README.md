@@ -26,22 +26,10 @@ That's it. Restart Claude Code (or start a new session) and the skills are avail
 > **Private repo:** make sure your `gh`/git auth can read `Globaly-Inc`. If `marketplace add`
 > can't reach the repo, run `gh auth login` (or `gh auth status`) first.
 
-## GlobalyOS Memory add-on (optional)
-
-A second plugin, [`globaly-memory`](./plugins/globaly-memory/), brings GlobalyOS Memory into
-Claude Code: it recalls what the team knows before a task and saves a short session summary when
-the work is done, through the GlobalyOS connector (no key). Setup, including Codex and Cursor, is in
-[plugins/globaly-memory/README.md](./plugins/globaly-memory/README.md):
-
-```bash
-claude mcp add --transport http globalyos https://mcp.globalyos.com/mcp   # then /mcp → Authenticate
-claude plugin install globaly-memory@globaly
-```
-
 ## Staying in sync (automatic)
 
 The plugin ships a `SessionStart` hook (`hooks/auto-sync.sh`) that, on each new session,
-refreshes the marketplace and updates `globaly-skills` (and `globaly-memory`, if installed) in the background. New skills land on
+refreshes the marketplace and updates `globaly-skills` in the background. New skills land on
 your **next** session — no action needed.
 
 Force an update right now:

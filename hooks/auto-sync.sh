@@ -15,7 +15,5 @@ command -v claude >/dev/null 2>&1 || exit 0
 
 claude plugin marketplace update globaly >/dev/null 2>&1 || true
 claude plugin update globaly-skills@globaly >/dev/null 2>&1 || true
-# The Memory add-on is a separate, opt-in plugin; this is a no-op when it is not installed.
-claude plugin update globaly-memory@globaly >/dev/null 2>&1 || true
 
 exit 0
